@@ -35,6 +35,20 @@ LLaDA (Large Language and Diffusion Assistant) is an 8B parameter model that riv
      --local-dir-use-symlinks False
    ```
 
+## Important: trust_remote_code Requirement
+
+LLaDA models require `trust_remote_code=True` because they use custom model code. The nano-vLLM integration automatically detects LLaDA models and sets this parameter, but you can also set it explicitly:
+
+```python
+llm = LLM(
+    "GSAI-ML/LLaDA-8B-Instruct",
+    trust_remote_code=True,  # Required for LLaDA
+    # ... other parameters
+)
+```
+
+**Note**: The integration automatically detects LLaDA models and sets `trust_remote_code=True` by default, so you don't need to specify it manually unless you want to override the default behavior.
+
 ## Usage Examples
 
 ### Basic Usage with nano-vLLM
@@ -48,7 +62,8 @@ llm = LLM(
     enforce_eager=True,
     tensor_parallel_size=1,
     max_model_len=2048,
-    gpu_memory_utilization=0.8
+    gpu_memory_utilization=0.8,
+    trust_remote_code=True  # Required for LLaDA model
 )
 
 # Create sampling parameters
@@ -109,6 +124,21 @@ python test_llada.py
 python test_full_attention.py
 ```
 
+### trust_remote_code Test
+```bash
+python test_trust_remote_code.py
+```
+
+### Configuration Test
+```bash
+python test_llada_config.py
+```
+
+### Final Configuration Test
+```bash
+python test_llada_final.py
+```
+
 ### Comprehensive Comparison
 ```bash
 python llada_comparison.py
@@ -125,6 +155,7 @@ This will run both the original diffusion method and the nano-vLLM integration, 
 - `gpu_memory_utilization`: Fraction of GPU memory to use
 - `max_num_batched_tokens`: Maximum tokens per batch
 - `max_num_seqs`: Maximum number of sequences per batch
+- `trust_remote_code`: Set to `True` for LLaDA and other custom models (auto-detected)
 
 ### Sampling Parameters
 - `temperature`: Controls randomness (0.0 = deterministic)
@@ -180,6 +211,7 @@ llm = LLM(
     enforce_eager=True,  # Disable CUDA graphs for debugging
     tensor_parallel_size=1,  # Single GPU
     max_model_len=1024,  # Smaller context window
+    trust_remote_code=True,  # Required for LLaDA
 )
 ```
 
@@ -193,6 +225,23 @@ The LLaDA model integration includes:
 - **LLaDADecoderLayer**: Transformer decoder layer
 - **LLaDAModel**: Complete model with embedding and normalization
 - **LLaDAForCausalLM**: Language model wrapper with full attention support
+
+### Configuration Differences
+
+LLaDA uses specific configuration attribute names from `configuration_llada.py`:
+
+| LLaDA Attribute | Standard HuggingFace | Description |
+|----------------|---------------------|-------------|
+| `d_model` | `hidden_size` | Hidden dimension size |
+| `n_heads` | `num_attention_heads` | Number of attention heads |
+| `n_kv_heads` | `num_key_value_heads` | Number of key-value heads |
+| `n_layers` | `num_hidden_layers` | Number of transformer layers |
+| `n_positions` | `max_position_embeddings` | Maximum sequence length |
+| `d_ff` | `intermediate_size` | Feed-forward intermediate size |
+| `vocab_size` | `vocab_size` | Vocabulary size |
+| `rms_norm_eps` | `rms_norm_eps` | RMS normalization epsilon |
+
+The integration directly uses these LLaDA-specific attribute names for proper model configuration.
 
 The implementation follows nano-vLLM's patterns for:
 - Tensor parallelism support

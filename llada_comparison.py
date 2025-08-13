@@ -99,7 +99,8 @@ def test_nano_vllm(model_path: str, prompt: str):
             enforce_eager=True,
             tensor_parallel_size=1,
             max_model_len=2048,
-            gpu_memory_utilization=0.8
+            gpu_memory_utilization=0.8,
+            trust_remote_code=True  # Required for LLaDA model
         )
         
         # Sampling parameters

@@ -22,7 +22,8 @@ def main():
             enforce_eager=True,  # Start with eager mode for debugging
             tensor_parallel_size=1,
             max_model_len=2048,  # Adjust based on your GPU memory
-            gpu_memory_utilization=0.8
+            gpu_memory_utilization=0.8,
+            trust_remote_code=True  # Required for LLaDA model
         )
         
         # Test prompt

@@ -166,24 +166,39 @@ class LLaDADecoderLayer(nn.Module):
         config: AutoConfig,
     ) -> None:
         super().__init__()
+        # LLaDA uses specific attribute names from configuration_llada.py
+        hidden_size = getattr(config, 'd_model', 768)
+        num_heads = getattr(config, 'n_heads', 12)
+        num_kv_heads = getattr(config, 'n_kv_heads', num_heads)
+        max_position = getattr(config, 'n_positions', 32768)
+        rms_norm_eps = getattr(config, 'rms_norm_eps', 1e-6)
+        qkv_bias = getattr(config, 'attention_bias', False)
+        head_dim = getattr(config, 'head_dim', None)
+        rope_theta = getattr(config, "rope_theta", 10000)
+        rope_scaling = getattr(config, "rope_scaling", None)
+        
         self.self_attn = LLaDAAttention(
-            hidden_size=config.hidden_size,
-            num_heads=config.num_attention_heads,
-            num_kv_heads=getattr(config, 'num_key_value_heads', config.num_attention_heads),
-            max_position=getattr(config, 'max_position_embeddings', 32768),
-            rms_norm_eps=getattr(config, 'rms_norm_eps', 1e-6),
-            qkv_bias=getattr(config, 'attention_bias', False),
-            head_dim=getattr(config, 'head_dim', None),
-            rope_theta=getattr(config, "rope_theta", 10000),
-            rope_scaling=getattr(config, "rope_scaling", None),
+            hidden_size=hidden_size,
+            num_heads=num_heads,
+            num_kv_heads=num_kv_heads,
+            max_position=max_position,
+            rms_norm_eps=rms_norm_eps,
+            qkv_bias=qkv_bias,
+            head_dim=head_dim,
+            rope_theta=rope_theta,
+            rope_scaling=rope_scaling,
         )
+        
+        intermediate_size = getattr(config, 'd_ff', hidden_size * 4)
+        hidden_act = getattr(config, 'hidden_act', 'silu')
+        
         self.mlp = LLaDAMLP(
-            hidden_size=config.hidden_size,
-            intermediate_size=config.intermediate_size,
-            hidden_act=getattr(config, 'hidden_act', 'silu'),
+            hidden_size=hidden_size,
+            intermediate_size=intermediate_size,
+            hidden_act=hidden_act,
         )
-        self.input_layernorm = RMSNorm(config.hidden_size, eps=getattr(config, 'rms_norm_eps', 1e-6))
-        self.post_attention_layernorm = RMSNorm(config.hidden_size, eps=getattr(config, 'rms_norm_eps', 1e-6))
+        self.input_layernorm = RMSNorm(hidden_size, eps=rms_norm_eps)
+        self.post_attention_layernorm = RMSNorm(hidden_size, eps=rms_norm_eps)
 
     def forward(
         self,
@@ -209,9 +224,15 @@ class LLaDAModel(nn.Module):
         config: AutoConfig,
     ) -> None:
         super().__init__()
-        self.embed_tokens = VocabParallelEmbedding(config.vocab_size, config.hidden_size)
-        self.layers = nn.ModuleList([LLaDADecoderLayer(config) for _ in range(config.num_hidden_layers)])
-        self.norm = RMSNorm(config.hidden_size, eps=getattr(config, 'rms_norm_eps', 1e-6))
+        # LLaDA uses specific attribute names from configuration_llada.py
+        vocab_size = getattr(config, 'vocab_size', 50257)
+        hidden_size = getattr(config, 'd_model', 768)
+        num_layers = getattr(config, 'n_layers', 12)
+        rms_norm_eps = getattr(config, 'rms_norm_eps', 1e-6)
+        
+        self.embed_tokens = VocabParallelEmbedding(vocab_size, hidden_size)
+        self.layers = nn.ModuleList([LLaDADecoderLayer(config) for _ in range(num_layers)])
+        self.norm = RMSNorm(hidden_size, eps=rms_norm_eps)
 
     def forward(
         self,
@@ -240,8 +261,12 @@ class LLaDAForCausalLM(nn.Module):
         config: AutoConfig
     ) -> None:
         super().__init__()
+        # LLaDA uses specific attribute names from configuration_llada.py
+        vocab_size = getattr(config, 'vocab_size', 50257)
+        hidden_size = getattr(config, 'd_model', 768)
+        
         self.model = LLaDAModel(config)
-        self.lm_head = ParallelLMHead(config.vocab_size, config.hidden_size)
+        self.lm_head = ParallelLMHead(vocab_size, hidden_size)
         if getattr(config, 'tie_word_embeddings', False):
             self.lm_head.weight.data = self.model.embed_tokens.weight.data
 
