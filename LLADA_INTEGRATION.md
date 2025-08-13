@@ -10,13 +10,14 @@ LLaDA (Large Language and Diffusion Assistant) is an 8B parameter model that riv
 
 ### Original LLaDA Generation
 - **Method**: Diffusion-based generation with parallel token generation
-- **Approach**: Uses masking and iterative refinement
+- **Approach**: Uses masking and iterative refinement with full attention
 - **Speed**: Slower due to multiple diffusion steps
 - **Memory**: Higher memory usage during generation
 
 ### nano-vLLM Integration
-- **Method**: Traditional autoregressive generation
+- **Method**: Traditional autoregressive generation with full attention
 - **Approach**: Sequential token generation with KV-cache optimization
+- **Attention**: Full attention (non-causal) allowing all tokens to attend to each other
 - **Speed**: Faster with optimizations like prefix caching, CUDA graphs
 - **Memory**: More efficient memory usage
 
@@ -103,6 +104,11 @@ result = tokenizer.batch_decode(output[:, input_ids.shape[1]:], skip_special_tok
 python test_llada.py
 ```
 
+### Full Attention Test
+```bash
+python test_full_attention.py
+```
+
 ### Comprehensive Comparison
 ```bash
 python llada_comparison.py
@@ -127,15 +133,37 @@ This will run both the original diffusion method and the nano-vLLM integration, 
 - `top_k`: Top-k sampling parameter
 - `repetition_penalty`: Penalty for repeated tokens
 
+## Full Attention Implementation
+
+LLaDA uses **full attention** (non-causal) instead of causal attention, which is essential for diffusion-based generation:
+
+### Why Full Attention?
+- **Diffusion Process**: LLaDA's diffusion generation requires seeing the full context to predict masked tokens
+- **Bidirectional Context**: Each token can attend to all other tokens in the sequence
+- **Parallel Generation**: Enables the model to generate multiple tokens simultaneously during diffusion steps
+
+### Implementation Details
+- **LLaDAFullAttention**: Custom attention layer with `causal=False`
+- **Flash Attention**: Uses flash-attn with full attention support
+- **KV Cache**: Maintains compatibility with nano-vLLM's caching system
+- **RoPE Embeddings**: Preserves positional encoding for full attention
+
+### Performance Impact
+- **Memory**: Full attention uses more memory than causal attention
+- **Computation**: Slightly more expensive due to larger attention matrices
+- **Compatibility**: Works with all nano-vLLM optimizations
+
 ## Performance Considerations
 
 1. **Memory Usage**: LLaDA-8B requires significant GPU memory. Adjust `gpu_memory_utilization` and `max_model_len` based on your hardware.
 
-2. **Batch Size**: For optimal throughput, experiment with `max_num_seqs` and `max_num_batched_tokens`.
+2. **Full Attention Overhead**: Full attention uses more memory than causal attention. Consider reducing sequence length if needed.
 
-3. **Sequence Length**: Longer sequences require more memory. Monitor GPU memory usage.
+3. **Batch Size**: For optimal throughput, experiment with `max_num_seqs` and `max_num_batched_tokens`.
 
-4. **CUDA Graphs**: Set `enforce_eager=False` for better performance after ensuring the model works correctly.
+4. **Sequence Length**: Longer sequences require more memory. Monitor GPU memory usage.
+
+5. **CUDA Graphs**: Set `enforce_eager=False` for better performance after ensuring the model works correctly.
 
 ## Troubleshooting
 
@@ -159,11 +187,12 @@ llm = LLM(
 
 The LLaDA model integration includes:
 
-- **LLaDAAttention**: Multi-head attention with RoPE embeddings
+- **LLaDAAttention**: Multi-head attention with RoPE embeddings and full attention
+- **LLaDAFullAttention**: Non-causal attention implementation for diffusion-based generation
 - **LLaDAMLP**: Feed-forward network with SiLU activation
 - **LLaDADecoderLayer**: Transformer decoder layer
 - **LLaDAModel**: Complete model with embedding and normalization
-- **LLaDAForCausalLM**: Causal language model wrapper
+- **LLaDAForCausalLM**: Language model wrapper with full attention support
 
 The implementation follows nano-vLLM's patterns for:
 - Tensor parallelism support

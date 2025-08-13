@@ -10,6 +10,7 @@ from nanovllm.layers.layernorm import RMSNorm
 from nanovllm.layers.linear import QKVParallelLinear, MergedColumnParallelLinear, RowParallelLinear
 from nanovllm.layers.rotary_embedding import get_rope
 from nanovllm.layers.embed_head import VocabParallelEmbedding, ParallelLMHead
+from nanovllm.utils.context import get_context
 
 
 class LLaDAAttention(nn.Module):
@@ -58,7 +59,8 @@ class LLaDAAttention(nn.Module):
             base=rope_theta,
             rope_scaling=rope_scaling,
         )
-        self.attn = Attention(
+        # Use full attention instead of causal attention
+        self.attn = LLaDAFullAttention(
             self.num_heads,
             self.head_dim,
             self.scaling,
@@ -76,6 +78,56 @@ class LLaDAAttention(nn.Module):
         o = self.attn(q, k, v)
         output = self.o_proj(o)
         return output
+
+
+class LLaDAFullAttention(nn.Module):
+    """
+    Full attention implementation for LLaDA (non-causal)
+    This allows the model to attend to all tokens in the sequence
+    """
+
+    def __init__(
+        self,
+        num_heads,
+        head_dim,
+        scale,
+        num_kv_heads,
+    ):
+        super().__init__()
+        self.num_heads = num_heads
+        self.head_dim = head_dim
+        self.scale = scale
+        self.num_kv_heads = num_kv_heads
+        self.k_cache = self.v_cache = torch.tensor([])
+
+    def forward(self, q: torch.Tensor, k: torch.Tensor, v: torch.Tensor):
+        o: torch.Tensor
+        q = q.view(-1, self.num_heads, self.head_dim)
+        k = k.view(-1, self.num_kv_heads, self.head_dim)
+        v = v.view(-1, self.num_kv_heads, self.head_dim)
+        context = get_context()
+        k_cache, v_cache = self.k_cache, self.v_cache
+        if k_cache.numel() and v_cache.numel():
+            # Store KV cache for future use
+            from nanovllm.layers.attention import store_kvcache
+            store_kvcache(k, v, k_cache, v_cache, context.slot_mapping)
+        if context.is_prefill:
+            if context.block_tables is not None:    # prefix cache
+                k, v = k_cache, v_cache
+            # Use causal=False for full attention
+            from flash_attn import flash_attn_varlen_func
+            o = flash_attn_varlen_func(q, k, v,
+                                       max_seqlen_q=context.max_seqlen_q, cu_seqlens_q=context.cu_seqlens_q,
+                                       max_seqlen_k=context.max_seqlen_k, cu_seqlens_k=context.cu_seqlens_k,
+                                       softmax_scale=self.scale, causal=False, block_table=context.block_tables)
+        else:    # decode
+            # For decode step, we still need full attention to the entire context
+            from flash_attn import flash_attn_with_kvcache
+            o = flash_attn_with_kvcache(q.unsqueeze(1), k_cache, v_cache,
+                                        cache_seqlens=context.context_lens, block_table=context.block_tables, 
+                                        softmax_scale=self.scale, causal=False)
+        o = o.view(-1, self.num_heads * self.head_dim)
+        return o
 
 
 class LLaDAMLP(nn.Module):
